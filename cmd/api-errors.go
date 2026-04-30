@@ -274,6 +274,7 @@ const (
 	ErrBucketMetadataNotInitialized
 	ErrRequestTimedout
 	ErrClientDisconnected
+	ErrServerShuttingDown
 	ErrTooManyRequests
 	ErrInvalidRequest
 	ErrTransitionStorageClassNotFoundError
@@ -1508,6 +1509,11 @@ var errorCodes = errorCodeMap{
 		Description:    "Client disconnected before response was ready",
 		HTTPStatusCode: 499, // No official code, use nginx value.
 	},
+	ErrServerShuttingDown: {
+		Code:           "ServiceUnavailable",
+		Description:    "Server is shutting down, please retry",
+		HTTPStatusCode: http.StatusServiceUnavailable,
+	},
 	ErrTooManyRequests: {
 		Code:           "TooManyRequests",
 		Description:    "Please reduce your request rate",
@@ -2162,6 +2168,10 @@ func toAPIErrorCode(ctx context.Context, err error) (apiErr APIErrorCode) {
 	// Only return ErrClientDisconnected if the provided context is actually canceled.
 	// This way downstream context.Canceled will still report ErrRequestTimedout
 	if contextCanceled(ctx) && errors.Is(ctx.Err(), context.Canceled) {
+		// Check if the cancellation is due to server shutdown
+		if contextCanceled(GlobalContext) {
+			return ErrServerShuttingDown
+		}
 		return ErrClientDisconnected
 	}
 
@@ -2253,7 +2263,11 @@ func toAPIErrorCode(ctx context.Context, err error) (apiErr APIErrorCode) {
 	case errKMSDefaultKeyAlreadyConfigured:
 		apiErr = ErrKMSDefaultKeyAlreadyConfigured
 	case context.Canceled:
-		apiErr = ErrClientDisconnected
+		if contextCanceled(GlobalContext) {
+			apiErr = ErrServerShuttingDown
+		} else {
+			apiErr = ErrClientDisconnected
+		}
 	case context.DeadlineExceeded:
 		apiErr = ErrRequestTimedout
 	case objectlock.ErrInvalidRetentionDate:
